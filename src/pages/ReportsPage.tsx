@@ -1,5 +1,6 @@
 import {Award,BarChart3,CalendarRange,ChevronLeft,ChevronRight,Download,Globe2,MapPinned,Target,TrendingUp,UsersRound,X} from 'lucide-react'
 import {useMemo,useState,type KeyboardEvent,type MouseEvent} from 'react'
+import './ReportsPage.css'
 import {delegations} from '../data/delegations'
 import {nicaraguaMap} from '../data/nicaraguaMap'
 import {sigrunTargets} from '../data/sigrunTargets'
@@ -13,7 +14,7 @@ const shortMonths=['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','
 type Tooltip={id:string;x:number;y:number}|null
 type View='month'|'global'
 type MonthActivitySummary={total:number;programmed:number;reported:number;pendingReport:number;rescheduled:number;cancelled:number;men:number;women:number;protagonists:number}
-type ReportRow={delegation:(typeof delegations)[number];meta:number;updated:number;percentage:number|null;pending:number;source:string;monthItems:Activity[];monthSummary:MonthActivitySummary}
+type ReportRow={delegation:(typeof delegations)[number];meta:number;updated:number;percentage:number|null;pending:number;source:string;monthItems:Activity[];monthSummary:MonthActivitySummary;genderBreakdown:{men:number;women:number;undisaggregated:number;available:boolean}}
 
 const performanceClass=(percentage:number|null)=>percentage===null?'neutral':percentage>=100?'met':percentage>=95?'almost':percentage>=85?'near':percentage>=70?'progress':'critical'
 const mapPerformanceClass=(percentage:number|null)=>percentage===null?'neutral':percentage>=100?'map-dark-green':percentage>=95?'map-light-green':percentage>=85?'map-yellow':percentage>=70?'map-orange':'map-red'
@@ -29,16 +30,17 @@ export function ReportsPage(){
   const target=sigrunTargets.find(item=>item.delegationId===delegation.id)
   const months=monthNames.map((_,index)=>{
    const key=`${year}-${String(index+1).padStart(2,'0')}`,meta=year==='2026'?(target?.meta[index]??0):0,official=year==='2026'?(target?.cum[index]??0):0
-   const reported=activities.filter(activity=>activity.delegationId===delegation.id&&activity.date.startsWith(key)&&activity.status==='DESARROLLADA'&&activity.men!==null&&activity.women!==null&&activity.totalParticipants!==null&&activity.men+activity.women===activity.totalParticipants).reduce((sum,activity)=>sum+(activity.totalParticipants??0),0)
-   return {meta,official,reported,updated:official>0?official:reported}
+   const reports=activities.filter(activity=>activity.delegationId===delegation.id&&activity.date.startsWith(key)&&validAttendance(activity)),reportedMen=reports.reduce((sum,activity)=>sum+(activity.men??0),0),reportedWomen=reports.reduce((sum,activity)=>sum+(activity.women??0),0),reported=reports.reduce((sum,activity)=>sum+(activity.totalParticipants??0),0)
+   return {meta,official,reported,reportedMen,reportedWomen,updated:official>0?official:reported}
   })
   const selected=months[month]!,annualMeta=months.reduce((sum,item)=>sum+item.meta,0),accumulated=months.slice(0,month+1).reduce((sum,item)=>sum+item.updated,0)
   const meta=view==='month'?selected.meta:annualMeta,updated=view==='month'?selected.updated:accumulated,percentage=meta>0?updated/meta*100:null
+  const genderMonths=view==='global'?months.slice(0,month+1):[selected],genderKnown=genderMonths.reduce((sum,item)=>item.official>0?sum:{men:sum.men+item.reportedMen,women:sum.women+item.reportedWomen},{men:0,women:0}),genderBreakdown={...genderKnown,undisaggregated:Math.max(updated-genderKnown.men-genderKnown.women,0),available:genderKnown.men+genderKnown.women>0||updated===0}
   const selectedKey=`${year}-${String(month+1).padStart(2,'0')}`
   const monthItems=activities.filter(activity=>activity.delegationId===delegation.id&&activity.date.startsWith(selectedKey)).sort((first,second)=>first.date.localeCompare(second.date)||first.time.localeCompare(second.time))
   const validMonthItems=monthItems.filter(validAttendance),men=validMonthItems.reduce((sum,activity)=>sum+(activity.men??0),0),women=validMonthItems.reduce((sum,activity)=>sum+(activity.women??0),0)
   const monthSummary={total:monthItems.length,programmed:monthItems.filter(activity=>activity.status==='PROGRAMADA').length,reported:validMonthItems.length,pendingReport:monthItems.filter(activity=>activity.status==='DESARROLLADA'&&!validAttendance(activity)).length,rescheduled:monthItems.filter(wasRescheduled).length,cancelled:monthItems.filter(activity=>activity.status==='CANCELADA').length,men,women,protagonists:men+women}
-  return {delegation,meta,updated,percentage,pending:Math.max(meta-updated,0),source:view==='global'?`CUM acumulado hasta ${shortMonths[month]}`:selected.official>0?'CUM oficial SIGRUN':'SAT: solo reportes con asistencia válida',monthItems,monthSummary}
+  return {delegation,meta,updated,percentage,pending:Math.max(meta-updated,0),source:view==='global'?`CUM acumulado hasta ${shortMonths[month]}`:selected.official>0?'CUM oficial SIGRUN':'SAT: solo reportes con asistencia válida',monthItems,monthSummary,genderBreakdown}
  }),[activities,month,view,year])
  const rankedRows=[...rows].sort((a,b)=>(b.percentage??-1)-(a.percentage??-1)||a.delegation.name.localeCompare(b.delegation.name,'es'))
  const totals=rows.reduce((sum,row)=>({meta:sum.meta+row.meta,updated:sum.updated+row.updated,met:sum.met+Number(row.percentage!==null&&row.percentage>=100)}),{meta:0,updated:0,met:0})
@@ -71,6 +73,11 @@ export function ReportsPage(){
       <div className="executive-percentage"><strong>{selectedRow.percentage===null?'—':selectedRow.percentage.toFixed(1)}<small>{selectedRow.percentage===null?'':'%'}</small></strong><span>{statusText(selectedRow.percentage)}</span></div>
       <div className="executive-progress"><span style={{width:progressWidth(selectedRow.percentage)}}/></div>
       <div className="executive-detail-metrics"><div><span>{global?'Meta anual':'Meta SIGRUN del mes'}</span><strong>{selectedRow.meta.toLocaleString('es-NI')}</strong></div><div><span>{global?'CUM acumulado':'Resultado válido del mes'}</span><strong>{selectedRow.updated.toLocaleString('es-NI')}</strong></div><div><span>Brecha</span><strong>{selectedRow.pending.toLocaleString('es-NI')}</strong></div></div>
+      <section className="executive-detail-gender" aria-label="Desglose de participantes por sexo">
+       <div className="executive-detail-gender-heading"><strong>Desglose por sexo</strong><span>Asistencias SAT validadas</span></div>
+       <div className="executive-detail-gender-grid"><div><span>Hombres</span><strong>{selectedRow.genderBreakdown.available?selectedRow.genderBreakdown.men.toLocaleString('es-NI'):'—'}</strong></div><div><span>Mujeres</span><strong>{selectedRow.genderBreakdown.available?selectedRow.genderBreakdown.women.toLocaleString('es-NI'):'—'}</strong></div></div>
+       <small>{selectedRow.genderBreakdown.undisaggregated>0?`${selectedRow.genderBreakdown.undisaggregated.toLocaleString('es-NI')} del CUM oficial no tiene desglose por sexo.`:selectedRow.updated===0?'No hay asistentes acumulados en este periodo.':'El desglose corresponde a asistencias SAT con reporte válido.'}</small>
+      </section>
       {!global&&<div className="executive-month-mini"><span>Actividad del mes</span><strong>{selectedRow.monthSummary.total} registros</strong><small>{selectedRow.monthSummary.reported} con reporte válido · {selectedRow.monthSummary.cancelled} canceladas</small></div>}
       <p><BarChart3/>{selectedRow.source}</p>
      </>:<>

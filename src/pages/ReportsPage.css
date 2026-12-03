@@ -1,0 +1,9 @@
+.executive-detail-gender{margin-top:16px;padding-top:13px;border-top:1px solid rgba(255,255,255,.14)}
+.executive-detail-gender-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.executive-detail-gender-heading strong{font-size:.72rem;color:#fff}
+.executive-detail-gender-heading span{color:#b8cede;font-size:.59rem;font-weight:750;text-align:right}
+.executive-detail-gender-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:9px}
+.executive-detail-gender-grid>div{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid rgba(255,255,255,.13);border-radius:9px;background:rgba(255,255,255,.07)}
+.executive-detail-gender-grid span{color:#c5d7e4;font-size:.65rem;font-weight:700}
+.executive-detail-gender-grid strong{font-size:1rem;color:#fff}
+.executive-detail-gender>small{display:block;margin-top:8px;color:#c5d7e4;font-size:.6rem;line-height:1.4}

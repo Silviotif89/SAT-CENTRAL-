@@ -5,6 +5,7 @@ import type { Activity } from '../types'
 import { supabaseRequest } from './supabaseAuth'
 
 export interface ActivityRepository { list():Promise<Activity[]>; save(items:Activity[]):Promise<void> }
+export class ActivityLoadError extends Error { constructor(message:string,readonly retryable:boolean){super(message);this.name='ActivityLoadError'} }
 export const ACTIVITY_STORAGE_KEY='sat-intur-september-2026-v4'
 const OCTOBER_MIGRATION_KEY='sat-intur-october-2026-imported-v2'
 const initialActivities=[...septemberActivities,...octoberActivities]
@@ -32,7 +33,7 @@ const asRow=(activity:Activity)=>({
  id:activity.id,delegation_id:activity.delegationId,topic:activity.topic,activity_type:activity.activityType,activity_date:activity.date,activity_time:activity.time??'',municipality:activity.municipality??'',location:activity.location??'',responsible:activity.responsible??'',institution:activity.institution??'',modality:activity.modality??'',training_provider:activity.trainingProvider??'',ddt_facilitator:activity.ddtFacilitator??'',projected_participants:activity.projectedParticipants??0,status:activity.status,men:activity.men,women:activity.women,total_participants:activity.totalParticipants,summary:activity.summary??'',observations:activity.observations??'',cancellation_reason:activity.cancellationReason??'',reschedule_reason:activity.rescheduleReason??'',original_date:activity.originalDate,created_at:activity.createdAt,updated_at:activity.updatedAt,payload:activity
 })
 export const supabaseActivityRepository:ActivityRepository={
- async list(){const response=await supabaseRequest('sat_activities?select=payload&order=activity_date.asc&limit=1000');if(!response.ok)throw new Error('No se pudieron cargar las actividades de SAT Central.');const rows=await response.json() as Array<{payload:Activity}>;return rows.map(row=>row.payload).filter((activity):activity is Activity=>Boolean(activity)&&activity.isArchived!==true)},
+ async list(){const response=await supabaseRequest('sat_activities?select=payload&order=activity_date.asc&limit=1000',{signal:AbortSignal.timeout(8_000)});if(!response.ok)throw new ActivityLoadError('No se pudieron cargar las actividades de SAT Central.',[408,429,500,502,503,504].includes(response.status));const rows=await response.json() as Array<{payload:Activity}>;return rows.map(row=>row.payload).filter((activity):activity is Activity=>Boolean(activity)&&activity.isArchived!==true)},
  async save(items){const response=await supabaseRequest('sat_activities?on_conflict=id',{method:'POST',headers:{'Content-Type':'application/json',Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(items.map(asRow))});if(!response.ok)throw new Error('No se pudieron guardar los cambios en SAT Central.')},
 }
 export const activityRepository:ActivityRepository=supabaseActivityRepository

@@ -10,8 +10,8 @@ export const session = ():SatSession|null => {
 export const saveSession=(value:SatSession)=>localStorage.setItem(SESSION_KEY,JSON.stringify(value))
 export const clearSession=()=>localStorage.removeItem(SESSION_KEY)
 
-async function refreshSession(active:SatSession){
-  const response=await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`,{method:'POST',headers:{apikey:SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json'},body:JSON.stringify({refresh_token:active.refresh_token})})
+async function refreshSession(active:SatSession,signal?:AbortSignal){
+  const response=await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`,{method:'POST',headers:{apikey:SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json'},body:JSON.stringify({refresh_token:active.refresh_token}),signal})
   const payload=await response.json() as SatSession
   if(!response.ok||!payload.access_token){clearSession();throw new Error('La sesión ha vencido. Iniciá sesión nuevamente.')}
   saveSession(payload);return payload
@@ -27,9 +27,9 @@ export async function signIn(email:string,password:string){
 export async function supabaseRequest(path:string,init:RequestInit={}){
   let active=session()
   if(!active?.access_token)throw new Error('La sesión ha vencido. Iniciá sesión nuevamente.')
-  if(active.expires_at&&active.expires_at*1000<=Date.now()+60_000)active=await refreshSession(active)
+  if(active.expires_at&&active.expires_at*1000<=Date.now()+60_000)active=await refreshSession(active,init.signal??undefined)
   const request=async()=>{const headers=new Headers(init.headers);headers.set('apikey',SUPABASE_PUBLISHABLE_KEY);headers.set('Authorization',`Bearer ${active!.access_token}`);return fetch(`${SUPABASE_URL}/rest/v1/${path}`,{...init,headers})}
   let response=await request()
-  if(response.status===401){active=await refreshSession(active);response=await request()}
+  if(response.status===401){active=await refreshSession(active,init.signal??undefined);response=await request()}
   return response
 }

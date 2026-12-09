@@ -1,17 +1,18 @@
-import { createContext,useContext,useEffect,useMemo,useState,type ReactNode } from 'react'
+import { createContext,useCallback,useContext,useEffect,useMemo,useState,type ReactNode } from 'react'
 import { ACTIVITY_STORAGE_KEY,activityRepository } from '../services/activityRepository'
 import { totalParticipants } from '../lib/activity'
 import { importFingerprint } from '../services/monthlyPlanExchange'
 import type { Activity,NewActivity,WeeklyReportStatus } from '../types'
 
-interface Store {activities:Activity[];loading:boolean;create:(input:NewActivity)=>void;importMonthlyPlan:(input:NewActivity[])=>{imported:number;skipped:number};archiveMonthlyPlan:(month:string)=>Promise<number>;update:(id:string,input:NewActivity)=>void;confirmPlan:(id:string,input:NewActivity)=>void;renamePlanActivity:(id:string,topic:string)=>void;deleteActivity:(id:string)=>void;setWeeklyReportStatus:(id:string,status:WeeklyReportStatus)=>void;report:(id:string,men:number,women:number,summary:string,observations:string)=>void;cancel:(id:string,reason:string)=>void;reschedule:(id:string,date:string,time:string,reason:string)=>void;resetDemo:()=>void}
+interface Store {activities:Activity[];loading:boolean;loadError:string|null;reload:()=>void;create:(input:NewActivity)=>void;importMonthlyPlan:(input:NewActivity[])=>{imported:number;skipped:number};archiveMonthlyPlan:(month:string)=>Promise<number>;update:(id:string,input:NewActivity)=>void;confirmPlan:(id:string,input:NewActivity)=>void;renamePlanActivity:(id:string,topic:string)=>void;deleteActivity:(id:string)=>void;setWeeklyReportStatus:(id:string,status:WeeklyReportStatus)=>void;report:(id:string,men:number,women:number,summary:string,observations:string)=>void;cancel:(id:string,reason:string)=>void;reschedule:(id:string,date:string,time:string,reason:string)=>void;resetDemo:()=>void}
 const Context=createContext<Store|null>(null)
 const uid=()=>crypto.randomUUID()
 export function ActivitiesProvider({children}:{children:ReactNode}){
- const [activities,setActivities]=useState<Activity[]>([]),[loading,setLoading]=useState(true)
- useEffect(()=>{void activityRepository.list().then(setActivities).finally(()=>setLoading(false))},[])
- useEffect(()=>{if(!loading)void activityRepository.save(activities)},[activities,loading])
- const value=useMemo<Store>(()=>({activities,loading,
+ const [activities,setActivities]=useState<Activity[]>([]),[loading,setLoading]=useState(true),[loadError,setLoadError]=useState<string|null>(null)
+ const loadActivities=useCallback(()=>{setLoading(true);setLoadError(null);void activityRepository.list().then(setActivities).catch(error=>{setLoadError(error instanceof Error?error.message:'No se pudieron cargar las actividades.')}).finally(()=>setLoading(false))},[])
+ useEffect(()=>{loadActivities()},[loadActivities])
+ useEffect(()=>{if(!loading&&!loadError)void activityRepository.save(activities)},[activities,loading,loadError])
+ const value=useMemo<Store>(()=>({activities,loading,loadError,reload:loadActivities,
   create(input){const now=new Date().toISOString();setActivities(x=>[{...input,id:uid(),status:'PROGRAMADA',men:null,women:null,totalParticipants:null,summary:'',cancellationReason:'',rescheduleReason:'',originalDate:null,createdAt:now,updatedAt:now,statusHistory:[],weeklyReportStatus:'PENDIENTE'},...x])},
   importMonthlyPlan(input){const known=new Set(activities.map(importFingerprint)),now=new Date().toISOString(),newItems:Activity[]=[];let skipped=0;input.forEach(item=>{const fingerprint=importFingerprint(item);if(known.has(fingerprint)){skipped+=1;return}known.add(fingerprint);newItems.push({...item,id:uid(),status:'PROGRAMADA',men:null,women:null,totalParticipants:null,summary:'',cancellationReason:'',rescheduleReason:'',originalDate:null,createdAt:now,updatedAt:now,statusHistory:[],weeklyReportStatus:'PENDIENTE'})});if(newItems.length)setActivities(current=>[...newItems,...current]);return {imported:newItems.length,skipped}},
   async archiveMonthlyPlan(month){const ids=new Set(activities.filter(activity=>activity.date.startsWith(`${month}-`)&&(activity.status==='PROGRAMADA'||activity.status==='REPROGRAMADA')&&!activity.report&&!activity.isArchived).map(activity=>activity.id));if(!ids.size)return 0;const now=new Date().toISOString(),updated=activities.map(activity=>ids.has(activity.id)?{...activity,isArchived:true,archivedAt:now,updatedAt:now}:activity);await activityRepository.save(updated);setActivities(current=>current.filter(activity=>!ids.has(activity.id)));return ids.size},
@@ -24,7 +25,7 @@ export function ActivitiesProvider({children}:{children:ReactNode}){
   cancel(id,reason){const cleanReason=reason.trim();if(!cleanReason)return;setActivities(x=>x.map(a=>a.id!==id||!['PROGRAMADA','REPROGRAMADA'].includes(a.status)?a:{...a,status:'CANCELADA',planReviewStatus:'CANCELADA',planReviewedAt:new Date().toISOString(),weeklyReportStatus:'EXCLUIDA',weeklyReportReviewedAt:new Date().toISOString(),cancellationReason:cleanReason,updatedAt:new Date().toISOString(),statusHistory:[...a.statusHistory,{id:uid(),activityId:id,from:a.status,to:'CANCELADA',reason:cleanReason,changedAt:new Date().toISOString()}]}))},
   reschedule(id,date,time,reason){const cleanReason=reason.trim();if(!date||!time||!cleanReason)return;setActivities(x=>x.map(a=>{if(a.id!==id||!['PROGRAMADA','REPROGRAMADA','CANCELADA'].includes(a.status))return a;const now=new Date().toISOString(),restored=a.status==='CANCELADA'&&date===a.date&&!a.originalDate,nextStatus=restored?'PROGRAMADA':'REPROGRAMADA',history=a.status==='CANCELADA'&&a.cancellationReason.trim()&&!a.statusHistory.some(change=>change.to==='CANCELADA')?[...a.statusHistory,{id:uid(),activityId:id,from:'PROGRAMADA' as const,to:'CANCELADA' as const,reason:a.cancellationReason,changedAt:a.updatedAt||now}]:a.statusHistory;return {...a,status:nextStatus,planReviewStatus:restored?'PENDIENTE':'REPROGRAMADA',planReviewedAt:restored?undefined:now,weeklyReportStatus:'PENDIENTE',weeklyReportReviewedAt:undefined,originalDate:restored?a.originalDate:a.originalDate??a.date,date,time,cancellationReason:'',rescheduleReason:restored?'':cleanReason,updatedAt:now,statusHistory:[...history,{id:uid(),activityId:id,from:a.status,to:nextStatus,reason:cleanReason,changedAt:now}]}}))},
   resetDemo(){localStorage.removeItem(ACTIVITY_STORAGE_KEY);void activityRepository.list().then(setActivities)}
- }),[activities,loading])
+ }),[activities,loading,loadError,loadActivities])
  return <Context.Provider value={value}>{children}</Context.Provider>
 }
 // eslint-disable-next-line react-refresh/only-export-components

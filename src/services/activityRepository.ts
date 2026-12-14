@@ -38,3 +38,46 @@ export const supabaseActivityRepository:ActivityRepository={
 }
 export const activityRepository:ActivityRepository=supabaseActivityRepository
 
+
+export interface MonthlyReplacementSnapshot {
+ activities:Activity[]
+ versions:Map<string,string>
+ protectedIds:Set<string>
+}
+
+export async function readMonthlyReplacementSnapshot(period:string):Promise<MonthlyReplacementSnapshot> {
+ if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(period))throw new Error('El mes indicado no es válido.')
+ const year=Number(period.slice(0,4)),month=Number(period.slice(5,7))
+ const next=`${String(year+(month===12?1:0)).padStart(4,'0')}-${String(month===12?1:month+1).padStart(2,'0')}-01`
+ const response=await supabaseRequest(`sat_activities?select=id,payload,updated_at&activity_date=gte.${period}-01&activity_date=lt.${next}&order=id&limit=1000`)
+ if(!response.ok)throw new Error('No se pudo consultar el plan vigente. No se cambió el plan.')
+ const rows=await response.json() as Array<{id:string;payload:Activity;updated_at:string}>
+ if(rows.length>=1000)throw new Error('El mes excede el límite de revisión. No se cambió el plan.')
+ const active=rows.filter(r=>r.payload&&r.payload.isArchived!==true)
+ const protectedIds=new Set<string>()
+ for(let i=0;i<active.length;i+=60){
+  const ids=encodeURIComponent(active.slice(i,i+60).map(r=>JSON.stringify(r.id)).join(','))
+  const endpoints=['sat_activity_reports','sat_transport_drafts']
+  const results=await Promise.all(endpoints.map(t=>supabaseRequest(`${t}?select=activity_id&activity_id=in.(${ids})`)))
+  for(const related of results){
+   if(!related.ok)throw new Error('No se pudo comprobar qué actividades tienen informes o transporte. No se cambió el plan.')
+   for(const row of await related.json() as Array<{activity_id:string}>)protectedIds.add(row.activity_id)
+  }
+ }
+ return {activities:active.map(r=>r.payload),versions:new Map(active.map(r=>[r.id,r.updated_at])),protectedIds}
+}
+
+export async function commitMonthlyReplacement(period:string,archive:Activity[],insert:Activity[],versions:Map<string,string>){
+ const response=await supabaseRequest('rpc/replace_sat_monthly_plan',{
+  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+   p_month:`${period}-01`,
+   p_archive:archive.map(a=>({id:a.id,updated_at:versions.get(a.id)})),
+   p_insert:insert.map(asRow),
+  }),
+ })
+ if(!response.ok){
+  const detail=await response.json().catch(()=>null) as {message?:string}|null
+  throw new Error(detail?.message?.includes('No se cambió el plan')||detail?.message?.includes('no se cambió el plan')?detail.message:'No se pudo confirmar el reemplazo. Recargá el SAT para comprobar antes de volver a intentar.')
+ }
+ return await response.json() as {archived:number;imported:number}
+}

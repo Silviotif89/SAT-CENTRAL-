@@ -16,7 +16,7 @@ const monthNames = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Juli
 const weekdays = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']
 
 export function MonthlyPlanPage({ onSelect }: { onSelect: (a: Activity) => void }) {
-  const { activities, importMonthlyPlan } = useActivities()
+  const { activities, prepareMonthlyReplacement } = useActivities()
   useEffect(() => { void prepareGoogleCalendar() }, [])
   const initialMonth = currentMonthKey()
   const [month, setMonth] = useState(initialMonth)
@@ -31,6 +31,7 @@ export function MonthlyPlanPage({ onSelect }: { onSelect: (a: Activity) => void 
   const [calendarMessage, setCalendarMessage] = useState('')
   const [error, setError] = useState('')
   const [importMessage, setImportMessage] = useState('')
+  const [importing, setImporting] = useState(false)
 
   const [yearText, monthText] = month.split('-')
   const monthIndex = Math.max(0, Math.min(11, Number(monthText) - 1))
@@ -85,15 +86,19 @@ export function MonthlyPlanPage({ onSelect }: { onSelect: (a: Activity) => void 
 
   async function importPlanFile(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
-    if (!file) return
-    setError(''); setImportMessage('')
+    if (!file || importing) return
+    const input = event.currentTarget
+    setImporting(true); setError(''); setImportMessage('')
     try {
       const importedPlan = parseMonthlyPlanExchange(await file.text())
-      const result = importMonthlyPlan(importedPlan.activities)
-      setMonth(importedPlan.period); setPickerYear(Number(importedPlan.period.slice(0, 4)))
-      setImportMessage(result.imported ? `${result.imported} capacitaciones de ${importedPlan.period} fueron incorporadas al SAT Central${result.skipped ? `; ${result.skipped} ya existían y no se duplicaron.` : '.'}` : `No se agregaron capacitaciones: las ${result.skipped} del archivo ya estaban en SAT Central.`)
+      if (importedPlan.period !== month) throw new Error(`El archivo es de ${importedPlan.period}, pero estás viendo ${month}. Elegí el mes del archivo y volvé a cargarlo. No se cambió ningún plan.`)
+      const review = await prepareMonthlyReplacement(importedPlan)
+      const label = `${monthName.toLocaleLowerCase('es-NI')} de ${year}`
+      if (!window.confirm(`¿Reemplazar el plan de ${label}?\n\nSe archivarán ${review.archived} actividades pendientes y se cargarán ${review.imported} del archivo. Se conservarán ${review.preserved} actividades de ese mes que no deben sustituirse. Los otros meses no se tocarán.`)) return
+      const result = await review.apply()
+      setImportMessage(`Plan de ${label} reemplazado: ${result.imported} actividades cargadas y ${result.archived} anteriores archivadas.`)
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo importar el archivo.') }
-    finally { event.target.value = '' }
+    finally { input.value = ''; setImporting(false) }
   }
 
   return <>
@@ -101,7 +106,7 @@ export function MonthlyPlanPage({ onSelect }: { onSelect: (a: Activity) => void 
       <div><p>Consolidado mensual</p><h1>Plan mensual</h1></div>
       <div className="monthly-export-actions">
         <button className="button calendar-link" disabled={linkingCalendar || !monthItems.length} onClick={linkCalendar}><Link2 /> {linkingCalendar ? 'Enlazando…' : 'Enlazar calendario'}</button>
-        <label className="button export import-plan-button"><Upload /> Cargar plan desde SAT Capacitaciones<input type="file" accept="application/json,.json" onChange={importPlanFile} /></label>
+        <label className="button export import-plan-button"><Upload /> {importing ? 'Revisando plan…' : 'Cargar plan desde SAT Capacitaciones'}<input type="file" accept="application/json,.json" onChange={importPlanFile} disabled={importing} /></label>
         <button className="button export" disabled={!month} onClick={() => exportActivitiesExcel(activities, 'month', `${month}-01`, '', 'monthly-plan')}><Download /> Descargar Excel</button>
         <button className="button export" disabled={exporting || !reported.length} onClick={downloadReport}><Download /> {exporting ? 'Generando informe…' : 'Informe de gestión'}</button>
       </div>
@@ -138,7 +143,7 @@ export function MonthlyPlanPage({ onSelect }: { onSelect: (a: Activity) => void 
     {error && <p className="calendar-sync-message error-message" role="alert">{error}</p>}
     {calendarMessage && <p className="calendar-sync-message success-message" role="status"><CheckCircle2 />{calendarMessage}</p>}
     {importMessage && <p className="import-plan-message" role="status">{importMessage}</p>}
-    <div className="format-note"><strong>Plan e informe de gestión mensual</strong><p>Para consolidar el plan territorial, descargá “Exportar para SAT Central” desde la consola administrativa de SAT Plan Capacitaciones y cargá aquí el archivo JSON. Las actividades repetidas no se duplican.</p><p>El botón Descargar Excel conserva las capacitaciones programadas, reprogramadas y desarrolladas del mes; solo excluye las canceladas. El botón Informe de gestión genera el formato institucional con el avance POA y la territorialización de las actividades reportadas con asistencia válida.</p><p>Informe de gestión: {reported.length ? `${reported.length} actividades reportadas con asistencia completa y validada para este mes.` : 'No hay actividades reportadas con asistencia completa y validada para este mes.'}</p></div>
+    <div className="format-note"><strong>Plan e informe de gestión mensual</strong><p>Para consolidar el plan territorial, descargá “Exportar para SAT Central” desde la consola administrativa de SAT Plan Capacitaciones y cargá aquí el archivo JSON del mes seleccionado. Tras confirmar, el nuevo archivo reemplaza lo programado de ese mes. Se conservan los demás meses y las actividades con asistencia, informe o transporte asociado.</p><p>El botón Descargar Excel conserva las capacitaciones programadas, reprogramadas y desarrolladas del mes; solo excluye las canceladas. El botón Informe de gestión genera el formato institucional con el avance POA y la territorialización de las actividades reportadas con asistencia válida.</p><p>Informe de gestión: {reported.length ? `${reported.length} actividades reportadas con asistencia completa y validada para este mes.` : 'No hay actividades reportadas con asistencia completa y validada para este mes.'}</p></div>
 
     {view === 'list' ? <ActivityList items={items} onSelect={onSelect} /> : <section className="monthly-calendar" aria-label={`Calendario de ${monthName} de ${year}`}>
       <div className="monthly-calendar-weekdays">{weekdays.map(day => <strong key={day}>{day}</strong>)}</div>
